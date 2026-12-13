@@ -2,7 +2,7 @@ import { faker } from '@faker-js/faker';
 import { StatusCodes } from 'http-status-codes';
 import nock, { abortPendingRequests, cleanAll, disableNetConnect, enableNetConnect } from 'nock';
 import { TaskHandler } from '../../src/taskHandler';
-import { IAbortPollOptions } from '../../src/models/abort';
+import { IJobStatusPollOptions } from '../../src/models/cancellation';
 import { ITaskResponse } from '../../src/models/dataTypes';
 import { createTask } from './mockData';
 import { silentLogger } from './utils';
@@ -40,7 +40,7 @@ function setupNock(): void {
   });
 }
 
-function createHandler(abortPoll?: IAbortPollOptions): TaskHandler {
+function createHandler(jobStatusPoll?: IJobStatusPollOptions): TaskHandler {
   return new TaskHandler(
     silentLogger,
     JOB_MANAGER_URL,
@@ -52,11 +52,11 @@ function createHandler(abortPoll?: IAbortPollOptions): TaskHandler {
     undefined,
     undefined,
     undefined,
-    abortPoll
+    jobStatusPoll
   );
 }
 
-/** Dequeues a new task through the handler, so its heartbeat and abort watch start. */
+/** Dequeues a new task through the handler, so its heartbeat and cancellation watch start. */
 async function startTask(handler: TaskHandler): Promise<ITaskResponse<unknown>> {
   const jobType = faker.word.noun();
   const task = createTask();

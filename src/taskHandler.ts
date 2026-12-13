@@ -5,15 +5,15 @@ import { JobManagerClient } from './jobManagerClient';
 import { HeartbeatClient } from './heartbeatClient';
 import { ITaskResponse, IUpdateTaskBody, OperationStatus } from './models/dataTypes';
 import { httpClientConfig } from './models/utils';
-import { IAbortPollOptions, resolveAbortPollOptions } from './models/abort';
-import { TaskAbortWatcher } from './taskAbortWatcher';
+import { IJobStatusPollOptions, resolveJobStatusPollOptions, cancelledTaskStatus, TaskCancelReason } from './models/cancellation';
+import { TaskCancellationWatcher } from './taskCancellationWatcher';
 
 const minValidPercentage = 0;
 const maxValidPercentage = 100;
 export class TaskHandler {
   public jobManagerClient: JobManagerClient;
   public heartbeatClient: HeartbeatClient;
-  protected readonly taskAbortWatcher: TaskAbortWatcher;
+  protected readonly taskCancellationWatcher: TaskCancellationWatcher;
 
   public constructor(
     protected readonly logger: Logger,
@@ -26,10 +26,10 @@ export class TaskHandler {
     heartbeatTargetService: string | undefined = 'heartbeatClient',
     disableJobManagerDebugLogs: boolean | undefined = true,
     disableHeartbeatDebugLogs: boolean | undefined = true,
-    abortPoll: IAbortPollOptions = { enabled: false }
+    jobStatusPoll: IJobStatusPollOptions = { enabled: false }
   ) {
     this.jobManagerClient = new JobManagerClient(logger, jobManagerBaseUrl, httpRetryConfig, jobTargetService, disableJobManagerDebugLogs);
-    this.taskAbortWatcher = new TaskAbortWatcher(logger, this.jobManagerClient, resolveAbortPollOptions(abortPoll));
+    this.taskCancellationWatcher = new TaskCancellationWatcher(logger, this.jobManagerClient, resolveJobStatusPollOptions(jobStatusPoll));
     this.heartbeatClient = new HeartbeatClient(
       logger,
       heartbeatIntervalMs,
@@ -42,7 +42,7 @@ export class TaskHandler {
 
   /** The abort signal of a task taken by this handler, or undefined once the task has ended. */
   public getSignal(taskId: string): AbortSignal | undefined {
-    return this.taskAbortWatcher.getSignal(taskId);
+    return this.taskCancellationWatcher.getSignal(taskId);
   }
 
   public async waitForTask<T>(jobType: string, taskType: string): Promise<ITaskResponse<T>> {
@@ -65,7 +65,7 @@ export class TaskHandler {
       if (response) {
         const taskId = response.id;
         this.heartbeatClient.start(taskId);
-        this.taskAbortWatcher.start(response.jobId, taskId);
+        this.taskCancellationWatcher.start(response.jobId, taskId);
       }
       return response;
     } catch (err) {
@@ -93,8 +93,13 @@ export class TaskHandler {
         reason,
         msg: `reject task jobId=${jobId}, taskId=${taskId}`,
       });
-      this.taskAbortWatcher.stop(taskId);
+      const cancelReason = this.taskCancellationWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
+      if (cancelReason !== undefined) {
+        // The job was aborted, expired or deleted, so the failure is most likely the cancellation itself: never retry or fail the task.
+        await this.reportCancelled(jobId, taskId, cancelReason, reason);
+        return;
+      }
       let payload: IUpdateTaskBody<T> | undefined;
       if (isRecoverable) {
         const task = await this.jobManagerClient.getTask(jobId, taskId);
@@ -138,7 +143,7 @@ export class TaskHandler {
         taskId,
         msg: `ack task with jobId=${jobId}, taskId=${taskId}`,
       });
-      this.taskAbortWatcher.stop(taskId);
+      this.taskCancellationWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
       const payload: IUpdateTaskBody<T> = {
         status: OperationStatus.COMPLETED,
@@ -182,5 +187,14 @@ export class TaskHandler {
       });
       throw err;
     }
+  }
+
+  private async reportCancelled(jobId: string, taskId: string, cancelReason: TaskCancelReason, reason?: string): Promise<void> {
+    const status = cancelledTaskStatus(cancelReason);
+    if (status === null) {
+      this.logger.warn({ jobId, taskId, msg: `job ${jobId} no longer exists; not reporting task ${taskId}` });
+      return;
+    }
+    await this.jobManagerClient.updateTask(jobId, taskId, { status, reason });
   }
 }

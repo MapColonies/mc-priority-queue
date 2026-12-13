@@ -1,22 +1,36 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { StatusCodes } from 'http-status-codes';
 import nock from 'nock';
-import { IAbortPollOptions, TaskAbortedError } from '../../src/models/abort';
+import { IJobStatusPollOptions, TaskCancelledError } from '../../src/models/cancellation';
 import { ITaskResponse, OperationStatus } from '../../src/models/dataTypes';
+import { TaskHandler } from '../../src/taskHandler';
 import { createJob } from '../helpers/mockData';
 import { waitFor } from '../helpers/utils';
 import { JOB_MANAGER_URL, createHandler, finishTask, setupNock, startTask } from '../helpers/taskHandlerHarness';
 
 const POLL_INTERVAL_MS = 50;
-const pollOptions: IAbortPollOptions = { enabled: true, intervalMs: POLL_INTERVAL_MS, timeoutMs: 25, jitterRatio: 0 };
+const pollOptions: IJobStatusPollOptions = { enabled: true, intervalMs: POLL_INTERVAL_MS, timeoutMs: 25, jitterRatio: 0 };
 // Long enough for 3 polls: used to show that something does NOT happen.
 const QUIET_PERIOD_MS = POLL_INTERVAL_MS * 3;
 
-describe('TaskHandler abort signal', function () {
+describe('TaskHandler cancellation signal', function () {
   setupNock();
 
   function jobStatusRequest(task: ITaskResponse<unknown>): nock.Interceptor {
     return nock(JOB_MANAGER_URL).get(`/jobs/${task.jobId}`).query({ shouldReturnTasks: 'false' });
+  }
+
+  /** Records the body of every update sent for the task. */
+  function captureTaskUpdates(task: ITaskResponse<unknown>): unknown[] {
+    const bodies: unknown[] = [];
+    nock(JOB_MANAGER_URL)
+      .put(`/jobs/${task.jobId}/tasks/${task.id}`, (body: unknown) => {
+        bodies.push(body);
+        return true;
+      })
+      .reply(StatusCodes.OK, {})
+      .persist();
+    return bodies;
   }
 
   describe('Happy Path', function () {
@@ -54,9 +68,9 @@ describe('TaskHandler abort signal', function () {
       const signal = handler.getSignal(task.id);
       await waitFor(() => signal?.aborted === true);
 
-      expect(signal?.reason).toBeInstanceOf(TaskAbortedError);
+      expect(signal?.reason).toBeInstanceOf(TaskCancelledError);
       expect(signal?.reason).toMatchObject({ reason, jobId: task.jobId, taskId: task.id });
-      expect(() => signal?.throwIfAborted()).toThrow(TaskAbortedError);
+      expect(() => signal?.throwIfAborted()).toThrow(TaskCancelledError);
       await finishTask(handler, task);
     });
 
@@ -98,8 +112,8 @@ describe('TaskHandler abort signal', function () {
       ['intervalMs is 0', { enabled: true, intervalMs: 0 }],
       ['timeoutMs is longer than intervalMs', { enabled: true, intervalMs: 50, timeoutMs: 60 }],
       ['jitterRatio is 1', { enabled: true, jitterRatio: 1 }],
-    ])('throws when the poll is enabled and %s', function (_case, abortPoll: IAbortPollOptions) {
-      expect(() => createHandler(abortPoll)).toThrow(/abortPoll/);
+    ])('throws when the poll is enabled and %s', function (_case, jobStatusPoll: IJobStatusPollOptions) {
+      expect(() => createHandler(jobStatusPoll)).toThrow(/jobStatusPoll/);
     });
   });
 
@@ -140,6 +154,93 @@ describe('TaskHandler abort signal', function () {
 
       expect(signal?.reason).toMatchObject({ reason: 'JobAborted' });
       await finishTask(handler, task);
+    });
+  });
+
+  describe('Reporting after the signal fired', function () {
+    /** Starts a task and waits until the poll fires its signal: Aborted, Expired, or 404 (job gone). */
+    async function cancelledTask(
+      handler: TaskHandler,
+      answer: OperationStatus.ABORTED | OperationStatus.EXPIRED | StatusCodes.NOT_FOUND
+    ): Promise<ITaskResponse<unknown>> {
+      const task = await startTask(handler);
+      if (answer === StatusCodes.NOT_FOUND) {
+        jobStatusRequest(task).reply(StatusCodes.NOT_FOUND, { message: 'Job not found' });
+      } else {
+        jobStatusRequest(task).reply(StatusCodes.OK, createJob({ id: task.jobId, status: answer }));
+      }
+      await waitFor(() => handler.getSignal(task.id)?.aborted === true);
+      return task;
+    }
+
+    it('ack still reports Completed: the work did finish', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await cancelledTask(handler, OperationStatus.ABORTED);
+      const updates = captureTaskUpdates(task);
+
+      await handler.ack(task.jobId, task.id);
+
+      expect(updates).toEqual([{ status: OperationStatus.COMPLETED, percentage: 100 }]);
+    });
+
+    it.each([
+      ['recoverable', true],
+      ['unrecoverable', false],
+    ])('a %s reject reports Aborted, not a retry or a failure', async function (_case, isRecoverable) {
+      const handler = createHandler(pollOptions);
+      const task = await cancelledTask(handler, OperationStatus.ABORTED);
+      const updates = captureTaskUpdates(task);
+      const taskRead = nock(JOB_MANAGER_URL).get(`/jobs/${task.jobId}/tasks/${task.id}`).reply(StatusCodes.OK, task);
+
+      await handler.reject(task.jobId, task.id, isRecoverable, 'stopped at a checkpoint');
+
+      expect(updates).toEqual([{ status: OperationStatus.ABORTED, reason: 'stopped at a checkpoint' }]);
+      expect(taskRead.isDone()).toBe(false);
+    });
+
+    it('reject reports Expired when the job expired, matching what job-manager set', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await cancelledTask(handler, OperationStatus.EXPIRED);
+      const updates = captureTaskUpdates(task);
+
+      await handler.reject(task.jobId, task.id, true, 'stopped at a checkpoint');
+
+      expect(updates).toEqual([{ status: OperationStatus.EXPIRED, reason: 'stopped at a checkpoint' }]);
+    });
+
+    it('reject sends nothing when the job is gone', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await cancelledTask(handler, StatusCodes.NOT_FOUND);
+      const updates = captureTaskUpdates(task);
+
+      await expect(handler.reject(task.jobId, task.id, true)).resolves.toBeUndefined();
+
+      expect(updates).toEqual([]);
+      expect(handler.getSignal(task.id)).toBeUndefined();
+    });
+  });
+
+  describe('reject with the poll off (unchanged behaviour)', function () {
+    it('a recoverable reject reads the task and sends Pending with one more attempt', async function () {
+      const handler = createHandler();
+      const task = await startTask(handler);
+      const updates = captureTaskUpdates(task);
+      const taskRead = nock(JOB_MANAGER_URL).get(`/jobs/${task.jobId}/tasks/${task.id}`).reply(StatusCodes.OK, task);
+
+      await handler.reject(task.jobId, task.id, true, 'tile read failed');
+
+      expect(taskRead.isDone()).toBe(true);
+      expect(updates).toEqual([{ status: OperationStatus.PENDING, attempts: task.attempts + 1, reason: 'tile read failed' }]);
+    });
+
+    it('an unrecoverable reject sends Failed', async function () {
+      const handler = createHandler();
+      const task = await startTask(handler);
+      const updates = captureTaskUpdates(task);
+
+      await handler.reject(task.jobId, task.id, false, 'bad parameters');
+
+      expect(updates).toEqual([{ status: OperationStatus.FAILED }]);
     });
   });
 });
