@@ -5,6 +5,7 @@ import { JobManagerClient } from './jobManagerClient';
 import { HeartbeatClient } from './heartbeatClient';
 import { ITaskResponse, IUpdateTaskBody, OperationStatus } from './models/dataTypes';
 import { httpClientConfig } from './models/utils';
+import { IAbortPollOptions, ResolvedAbortPollOptions, resolveAbortPollOptions } from './models/abort';
 
 const minValidPercentage = 0;
 const maxValidPercentage = 100;
@@ -12,6 +13,7 @@ const maxValidPercentage = 100;
 export class TaskHandler {
   public jobManagerClient: JobManagerClient;
   public heartbeatClient: HeartbeatClient;
+  protected readonly abortPoll: ResolvedAbortPollOptions;
 
   public constructor(
     protected readonly logger: Logger,
@@ -23,8 +25,10 @@ export class TaskHandler {
     jobTargetService: string | undefined = 'jobManagerClient',
     heartbeatTargetService: string | undefined = 'heartbeatClient',
     disableJobManagerDebugLogs: boolean | undefined = true,
-    disableHeartbeatDebugLogs: boolean | undefined = true
+    disableHeartbeatDebugLogs: boolean | undefined = true,
+    abortPoll: IAbortPollOptions = { enabled: false }
   ) {
+    this.abortPoll = resolveAbortPollOptions(abortPoll);
     this.jobManagerClient = new JobManagerClient(logger, jobManagerBaseUrl, httpRetryConfig, jobTargetService, disableJobManagerDebugLogs);
     this.heartbeatClient = new HeartbeatClient(
       logger,
