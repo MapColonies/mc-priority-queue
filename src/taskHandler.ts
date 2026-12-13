@@ -5,15 +5,15 @@ import { JobManagerClient } from './jobManagerClient';
 import { HeartbeatClient } from './heartbeatClient';
 import { ITaskResponse, IUpdateTaskBody, OperationStatus } from './models/dataTypes';
 import { httpClientConfig } from './models/utils';
-import { IAbortPollOptions, ResolvedAbortPollOptions, resolveAbortPollOptions } from './models/abort';
+import { IAbortPollOptions, resolveAbortPollOptions } from './models/abort';
+import { TaskAbortWatcher } from './taskAbortWatcher';
 
 const minValidPercentage = 0;
 const maxValidPercentage = 100;
-
 export class TaskHandler {
   public jobManagerClient: JobManagerClient;
   public heartbeatClient: HeartbeatClient;
-  protected readonly abortPoll: ResolvedAbortPollOptions;
+  protected readonly taskAbortWatcher: TaskAbortWatcher;
 
   public constructor(
     protected readonly logger: Logger,
@@ -28,8 +28,8 @@ export class TaskHandler {
     disableHeartbeatDebugLogs: boolean | undefined = true,
     abortPoll: IAbortPollOptions = { enabled: false }
   ) {
-    this.abortPoll = resolveAbortPollOptions(abortPoll);
     this.jobManagerClient = new JobManagerClient(logger, jobManagerBaseUrl, httpRetryConfig, jobTargetService, disableJobManagerDebugLogs);
+    this.taskAbortWatcher = new TaskAbortWatcher(logger, this.jobManagerClient, resolveAbortPollOptions(abortPoll));
     this.heartbeatClient = new HeartbeatClient(
       logger,
       heartbeatIntervalMs,
@@ -38,6 +38,11 @@ export class TaskHandler {
       heartbeatTargetService,
       disableHeartbeatDebugLogs
     );
+  }
+
+  /** The abort signal of a task taken by this handler, or undefined once the task has ended. */
+  public getSignal(taskId: string): AbortSignal | undefined {
+    return this.taskAbortWatcher.getSignal(taskId);
   }
 
   public async waitForTask<T>(jobType: string, taskType: string): Promise<ITaskResponse<T>> {
@@ -60,6 +65,7 @@ export class TaskHandler {
       if (response) {
         const taskId = response.id;
         this.heartbeatClient.start(taskId);
+        this.taskAbortWatcher.start(response.jobId, taskId);
       }
       return response;
     } catch (err) {
@@ -87,6 +93,7 @@ export class TaskHandler {
         reason,
         msg: `reject task jobId=${jobId}, taskId=${taskId}`,
       });
+      this.taskAbortWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
       let payload: IUpdateTaskBody<T> | undefined;
       if (isRecoverable) {
@@ -131,6 +138,7 @@ export class TaskHandler {
         taskId,
         msg: `ack task with jobId=${jobId}, taskId=${taskId}`,
       });
+      this.taskAbortWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
       const payload: IUpdateTaskBody<T> = {
         status: OperationStatus.COMPLETED,

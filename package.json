@@ -49,6 +49,7 @@
     "commitlint": "^19.8.1",
     "eslint": "^9.31.0",
     "eslint-plugin-jest": "^28.11.0",
+    "http-status-codes": "^2.3.0",
     "husky": "^9.1.7",
     "jest": "^30.0.4",
     "jest-create-mock-instance": "2.0.0",
