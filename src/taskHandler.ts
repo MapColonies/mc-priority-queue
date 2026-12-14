@@ -10,24 +10,52 @@ import { TaskCancellationWatcher } from './taskCancellationWatcher';
 
 const minValidPercentage = 0;
 const maxValidPercentage = 100;
+export interface ITaskHandlerOptions {
+  jobManagerBaseUrl: string;
+  heartbeatUrl: string;
+  dequeueIntervalMs: number;
+  heartbeatIntervalMs: number;
+  /** Default: the package's httpClientConfig. */
+  httpRetryConfig?: IHttpRetryConfig;
+  /** Default 'jobManagerClient'. */
+  jobTargetService?: string;
+  /** Default 'heartbeatClient'. */
+  heartbeatTargetService?: string;
+  /** Default true. */
+  disableJobManagerDebugLogs?: boolean;
+  /** Default true. */
+  disableHeartbeatDebugLogs?: boolean;
+  /** Default: disabled. */
+  jobStatusPoll?: IJobStatusPollOptions;
+}
+
 export class TaskHandler {
   public jobManagerClient: JobManagerClient;
   public heartbeatClient: HeartbeatClient;
   protected readonly taskCancellationWatcher: TaskCancellationWatcher;
+  protected jobManagerBaseUrl: string;
+  protected heartbeatUrl: string;
+  protected dequeueIntervalMs: number;
 
   public constructor(
     protected readonly logger: Logger,
-    protected jobManagerBaseUrl: string,
-    protected heartbeatUrl: string,
-    protected dequeueIntervalMs: number,
-    heartbeatIntervalMs: number,
-    httpRetryConfig: IHttpRetryConfig | undefined = httpClientConfig,
-    jobTargetService: string | undefined = 'jobManagerClient',
-    heartbeatTargetService: string | undefined = 'heartbeatClient',
-    disableJobManagerDebugLogs: boolean | undefined = true,
-    disableHeartbeatDebugLogs: boolean | undefined = true,
-    jobStatusPoll: IJobStatusPollOptions = { enabled: false }
+    options: ITaskHandlerOptions
   ) {
+    const {
+      jobManagerBaseUrl,
+      heartbeatUrl,
+      dequeueIntervalMs,
+      heartbeatIntervalMs,
+      httpRetryConfig = httpClientConfig,
+      jobTargetService = 'jobManagerClient',
+      heartbeatTargetService = 'heartbeatClient',
+      disableJobManagerDebugLogs = true,
+      disableHeartbeatDebugLogs = true,
+      jobStatusPoll = { enabled: false },
+    } = options;
+    this.jobManagerBaseUrl = jobManagerBaseUrl;
+    this.heartbeatUrl = heartbeatUrl;
+    this.dequeueIntervalMs = dequeueIntervalMs;
     this.jobManagerClient = new JobManagerClient(logger, jobManagerBaseUrl, httpRetryConfig, jobTargetService, disableJobManagerDebugLogs);
     this.taskCancellationWatcher = new TaskCancellationWatcher(logger, this.jobManagerClient, resolveJobStatusPollOptions(jobStatusPoll));
     this.heartbeatClient = new HeartbeatClient(
