@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { describe, expect, it } from 'vitest';
 import { StatusCodes } from 'http-status-codes';
 import nock from 'nock';
 import { IJobStatusPollOptions, TaskCancelledError } from '../../src/models/cancellation';
