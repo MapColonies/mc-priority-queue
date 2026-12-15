@@ -3,7 +3,7 @@
     "target": "es2022",
     "allowSyntheticDefaultImports": true,
     "strict": true,
-    "module": "preserve",
+    "module": "nodenext",
     "resolveJsonModule": true,
     "outDir": "dist",
     "sourceMap": true,
