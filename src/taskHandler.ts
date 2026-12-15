@@ -124,7 +124,6 @@ export class TaskHandler {
       const cancelReason = this.taskCancellationWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
       if (cancelReason !== undefined) {
-        // The job was aborted, expired or deleted, so the failure is most likely the cancellation itself: never retry or fail the task.
         await this.reportCancelled(jobId, taskId, cancelReason, reason);
         return;
       }
