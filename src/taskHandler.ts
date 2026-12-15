@@ -15,11 +15,17 @@ export interface ITaskHandlerOptions {
   heartbeatUrl: string;
   dequeueIntervalMs: number;
   heartbeatIntervalMs: number;
+  /** Default: the package's httpClientConfig. */
   httpRetryConfig?: IHttpRetryConfig;
+  /** Default 'jobManagerClient'. */
   jobTargetService?: string;
+  /** Default 'heartbeatClient'. */
   heartbeatTargetService?: string;
+  /** Default true. */
   disableJobManagerDebugLogs?: boolean;
+  /** Default true. */
   disableHeartbeatDebugLogs?: boolean;
+  /** Default: disabled. */
   jobStatusPoll?: IJobStatusPollOptions;
 }
 

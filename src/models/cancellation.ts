@@ -21,6 +21,7 @@ function cancelledTaskStatus(reason: TaskCancelReason): OperationStatus.ABORTED 
   }
 }
 
+/** The reason of a task's abort signal: `signal.throwIfAborted()` throws it. */
 class TaskCancelledError extends Error {
   public readonly name = 'TaskCancelledError';
 
@@ -33,10 +34,14 @@ class TaskCancelledError extends Error {
   }
 }
 
+/** Opt-in job-status poll that fires each running task's abort signal. */
 interface IJobStatusPollOptions {
   enabled: boolean;
+  /** Time between polls. Default 10000. */
   intervalMs?: number;
+  /** How long one poll may take before it counts as failed. Default 5000, or intervalMs if shorter; at most intervalMs. */
   timeoutMs?: number;
+  /** Random spread on each interval, as a fraction of intervalMs (0 to <1). Default 0.2. */
   jitterRatio?: number;
 }
 
