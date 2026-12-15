@@ -113,6 +113,8 @@ describe('TaskHandler cancellation signal', function () {
       ['intervalMs is 0', { enabled: true, intervalMs: 0 }],
       ['timeoutMs is longer than intervalMs', { enabled: true, intervalMs: 50, timeoutMs: 60 }],
       ['jitterRatio is 1', { enabled: true, jitterRatio: 1 }],
+      ['intervalMs is Infinity', { enabled: true, intervalMs: Infinity }],
+      ['intervalMs with jitter is above the timer maximum', { enabled: true, intervalMs: 2_147_483_647, jitterRatio: 0.2 }],
     ])('throws when the poll is enabled and %s', function (_case, jobStatusPoll: IJobStatusPollOptions) {
       expect(() => createHandler(jobStatusPoll)).toThrow(/jobStatusPoll/);
     });

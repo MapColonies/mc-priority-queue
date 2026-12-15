@@ -3,6 +3,8 @@ import { OperationStatus } from './dataTypes';
 const DEFAULT_INTERVAL_MS = 10000;
 const DEFAULT_TIMEOUT_MS = 5000;
 const DEFAULT_JITTER_RATIO = 0.2;
+// The longest delay Node's setTimeout supports; anything longer (or non-finite) fires after 1 ms.
+const MAX_TIMER_DELAY_MS = 2_147_483_647;
 
 type TaskCancelReason = 'JobAborted' | 'JobExpired' | 'JobNotFound';
 
@@ -66,6 +68,12 @@ function resolveJobStatusPollOptions(options: IJobStatusPollOptions): ResolvedJo
   }
   if (!(resolved.jitterRatio >= 0 && resolved.jitterRatio < 1)) {
     throw new Error(`jobStatusPoll.jitterRatio must be at least 0 and less than 1, got ${resolved.jitterRatio}`);
+  }
+  const longestDelayMs = resolved.intervalMs * (1 + resolved.jitterRatio);
+  if (!Number.isFinite(resolved.intervalMs) || longestDelayMs > MAX_TIMER_DELAY_MS) {
+    throw new Error(
+      `jobStatusPoll.intervalMs must be a finite number of at most ${MAX_TIMER_DELAY_MS} ms including jitter, got ${resolved.intervalMs} (up to ${longestDelayMs} ms with jitterRatio ${resolved.jitterRatio})`
+    );
   }
   return resolved;
 }
