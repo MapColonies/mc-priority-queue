@@ -43,6 +43,10 @@ class TaskCancellationWatcher {
   ) {}
 
   public start(jobId: string, taskId: string): void {
+    if (this.states.has(taskId)) {
+      this.logger.warn({ jobId, taskId, msg: `task ${taskId} is already tracked; stopping its previous poll` });
+      this.stop(taskId);
+    }
     const state: TaskCancellationState = { jobId, controller: new AbortController(), stopped: false };
     this.states.set(taskId, state);
     if (this.options.enabled) {

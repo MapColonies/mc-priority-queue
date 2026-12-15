@@ -244,4 +244,29 @@ describe('TaskHandler cancellation signal', function () {
       expect(updates).toEqual([{ status: OperationStatus.FAILED }]);
     });
   });
+
+  describe('Same task taken twice', function () {
+    it('stops the earlier poll when the same task id is dequeued again', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await startTask(handler);
+      let polls = 0;
+      jobStatusRequest(task)
+        .reply(() => {
+          polls++;
+          return [StatusCodes.OK, createJob({ id: task.jobId })];
+        })
+        .persist();
+      nock(JOB_MANAGER_URL)
+        .post(/\/startPending$/)
+        .reply(StatusCodes.OK, task);
+      await handler.dequeue('anyJobType', task.type);
+      await waitFor(() => polls >= 2);
+
+      await finishTask(handler, task);
+      const pollsAtAck = polls;
+      await sleep(QUIET_PERIOD_MS);
+
+      expect(polls).toBe(pollsAtAck);
+    });
+  });
 });
