@@ -5,27 +5,59 @@ import { JobManagerClient } from './jobManagerClient';
 import { HeartbeatClient } from './heartbeatClient';
 import { ITaskResponse, IUpdateTaskBody, OperationStatus } from './models/dataTypes';
 import { httpClientConfig } from './models/utils';
+import { IJobStatusPollOptions, resolveJobStatusPollOptions, cancelledTaskStatus, TaskCancelReason } from './models/cancellation';
+import { TaskCancellationWatcher } from './taskCancellationWatcher';
 
 const minValidPercentage = 0;
 const maxValidPercentage = 100;
+export interface ITaskHandlerOptions {
+  jobManagerBaseUrl: string;
+  heartbeatUrl: string;
+  dequeueIntervalMs: number;
+  heartbeatIntervalMs: number;
+  /** Default: the package's httpClientConfig. */
+  httpRetryConfig?: IHttpRetryConfig;
+  /** Default 'jobManagerClient'. */
+  jobTargetService?: string;
+  /** Default 'heartbeatClient'. */
+  heartbeatTargetService?: string;
+  /** Default true. */
+  disableJobManagerDebugLogs?: boolean;
+  /** Default true. */
+  disableHeartbeatDebugLogs?: boolean;
+  /** Default: disabled. */
+  jobStatusPoll?: IJobStatusPollOptions;
+}
 
 export class TaskHandler {
   public jobManagerClient: JobManagerClient;
   public heartbeatClient: HeartbeatClient;
+  protected readonly taskCancellationWatcher: TaskCancellationWatcher;
+  protected jobManagerBaseUrl: string;
+  protected heartbeatUrl: string;
+  protected dequeueIntervalMs: number;
 
   public constructor(
     protected readonly logger: Logger,
-    protected jobManagerBaseUrl: string,
-    protected heartbeatUrl: string,
-    protected dequeueIntervalMs: number,
-    heartbeatIntervalMs: number,
-    httpRetryConfig: IHttpRetryConfig | undefined = httpClientConfig,
-    jobTargetService: string | undefined = 'jobManagerClient',
-    heartbeatTargetService: string | undefined = 'heartbeatClient',
-    disableJobManagerDebugLogs: boolean | undefined = true,
-    disableHeartbeatDebugLogs: boolean | undefined = true
+    options: ITaskHandlerOptions
   ) {
+    const {
+      jobManagerBaseUrl,
+      heartbeatUrl,
+      dequeueIntervalMs,
+      heartbeatIntervalMs,
+      httpRetryConfig = httpClientConfig,
+      jobTargetService = 'jobManagerClient',
+      heartbeatTargetService = 'heartbeatClient',
+      disableJobManagerDebugLogs = true,
+      disableHeartbeatDebugLogs = true,
+      jobStatusPoll = { enabled: false },
+    } = options;
+    this.jobManagerBaseUrl = jobManagerBaseUrl;
+    this.heartbeatUrl = heartbeatUrl;
+    this.dequeueIntervalMs = dequeueIntervalMs;
     this.jobManagerClient = new JobManagerClient(logger, jobManagerBaseUrl, httpRetryConfig, jobTargetService, disableJobManagerDebugLogs);
+    this.taskCancellationWatcher = new TaskCancellationWatcher(logger, this.jobManagerClient, resolveJobStatusPollOptions(jobStatusPoll));
     this.heartbeatClient = new HeartbeatClient(
       logger,
       heartbeatIntervalMs,
@@ -34,6 +66,11 @@ export class TaskHandler {
       heartbeatTargetService,
       disableHeartbeatDebugLogs
     );
+  }
+
+  /** The abort signal of a task taken by this handler, or undefined once the task has ended. */
+  public getSignal(taskId: string): AbortSignal | undefined {
+    return this.taskCancellationWatcher.getSignal(taskId);
   }
 
   public async waitForTask<T>(jobType: string, taskType: string): Promise<ITaskResponse<T>> {
@@ -56,6 +93,7 @@ export class TaskHandler {
       if (response) {
         const taskId = response.id;
         this.heartbeatClient.start(taskId);
+        this.taskCancellationWatcher.start(response.jobId, taskId);
       }
       return response;
     } catch (err) {
@@ -83,7 +121,12 @@ export class TaskHandler {
         reason,
         msg: `reject task jobId=${jobId}, taskId=${taskId}`,
       });
+      const cancelReason = this.taskCancellationWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
+      if (cancelReason !== undefined) {
+        await this.reportCancelled(jobId, taskId, cancelReason, reason);
+        return;
+      }
       let payload: IUpdateTaskBody<T> | undefined;
       if (isRecoverable) {
         const task = await this.jobManagerClient.getTask(jobId, taskId);
@@ -127,6 +170,7 @@ export class TaskHandler {
         taskId,
         msg: `ack task with jobId=${jobId}, taskId=${taskId}`,
       });
+      this.taskCancellationWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
       const payload: IUpdateTaskBody<T> = {
         status: OperationStatus.COMPLETED,
@@ -170,5 +214,14 @@ export class TaskHandler {
       });
       throw err;
     }
+  }
+
+  private async reportCancelled(jobId: string, taskId: string, cancelReason: TaskCancelReason, reason?: string): Promise<void> {
+    const status = cancelledTaskStatus(cancelReason);
+    if (status === null) {
+      this.logger.warn({ jobId, taskId, msg: `job ${jobId} no longer exists; not reporting task ${taskId}` });
+      return;
+    }
+    await this.jobManagerClient.updateTask(jobId, taskId, { status, reason });
   }
 }

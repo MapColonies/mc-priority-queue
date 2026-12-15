@@ -12,6 +12,7 @@ import {
   IUpdateTaskBody,
   IFindJobsRequest,
   IFindJobsByCriteriaBody,
+  OperationStatus,
 } from './models/dataTypes';
 import { httpClientConfig } from './models/utils';
 
@@ -98,6 +99,12 @@ export class JobManagerClient extends HttpClient {
       });
       throw err;
     }
+  }
+
+  /** @internal */
+  public async getJobStatus(jobId: string): Promise<OperationStatus> {
+    const job = await this.get<Pick<IJobResponse<unknown, unknown>, 'status'>>(this.getJobUrl(jobId), { shouldReturnTasks: false }, { retries: 0 });
+    return job.status;
   }
 
   public async getJobs<T, P>(findJobsParams: IFindJobsRequest): Promise<IJobResponse<T, P>[]> {
