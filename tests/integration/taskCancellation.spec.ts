@@ -223,6 +223,65 @@ describe('TaskHandler cancellation signal', function () {
     });
   });
 
+  describe('reject with the poll on but the signal not fired (unchanged behaviour)', function () {
+    async function runningTask(handler: TaskHandler): Promise<ITaskResponse<unknown>> {
+      const task = await startTask(handler);
+      let polls = 0;
+      jobStatusRequest(task)
+        .reply(() => {
+          polls++;
+          return [StatusCodes.OK, createJob({ id: task.jobId, status: OperationStatus.IN_PROGRESS })];
+        })
+        .persist();
+      await waitFor(() => polls >= 1);
+      return task;
+    }
+
+    it('a recoverable reject reads the task and sends Pending with one more attempt', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await runningTask(handler);
+      const updates = captureTaskUpdates(task);
+      const taskRead = nock(JOB_MANAGER_URL).get(`/jobs/${task.jobId}/tasks/${task.id}`).reply(StatusCodes.OK, task);
+
+      await handler.reject(task.jobId, task.id, true, 'tile read failed');
+
+      expect(taskRead.isDone()).toBe(true);
+      expect(updates).toEqual([{ status: OperationStatus.PENDING, attempts: task.attempts + 1, reason: 'tile read failed' }]);
+    });
+
+    it('an unrecoverable reject sends Failed', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await runningTask(handler);
+      const updates = captureTaskUpdates(task);
+
+      await handler.reject(task.jobId, task.id, false, 'bad parameters');
+
+      expect(updates).toEqual([{ status: OperationStatus.FAILED }]);
+    });
+  });
+
+  describe('A poll that answers after the task ended', function () {
+    it('does not fire the signal when an Aborted answer arrives after ack', async function () {
+      const handler = createHandler({ enabled: true, intervalMs: POLL_INTERVAL_MS, timeoutMs: POLL_INTERVAL_MS, jitterRatio: 0 });
+      const task = await startTask(handler);
+      const signal = handler.getSignal(task.id);
+      let polls = 0;
+      jobStatusRequest(task)
+        .delay(30)
+        .reply(() => {
+          polls++;
+          return [StatusCodes.OK, createJob({ id: task.jobId, status: OperationStatus.ABORTED })];
+        });
+      await waitFor(() => polls >= 1);
+
+      await finishTask(handler, task);
+      await sleep(QUIET_PERIOD_MS);
+
+      expect(signal?.aborted).toBe(false);
+      expect(polls).toBe(1);
+    });
+  });
+
   describe('reject with the poll off (unchanged behaviour)', function () {
     it('a recoverable reject reads the task and sends Pending with one more attempt', async function () {
       const handler = createHandler();
