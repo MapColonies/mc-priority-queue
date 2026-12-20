@@ -221,6 +221,19 @@ describe('TaskHandler cancellation signal', function () {
       expect(updates).toEqual([]);
       expect(handler.getSignal(task.id)).toBeUndefined();
     });
+
+    it('ack skips the Completed update, without throwing, when the job was deleted while the task ran', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await cancelledTask(handler, StatusCodes.NOT_FOUND);
+      const taskUpdate = nock(JOB_MANAGER_URL)
+        .put(`/jobs/${task.jobId}/tasks/${task.id}`)
+        .reply(StatusCodes.NOT_FOUND, { message: 'Task not found' });
+
+      await expect(handler.ack(task.jobId, task.id)).resolves.toBeUndefined();
+
+      expect(taskUpdate.isDone()).toBe(false);
+      expect(handler.getSignal(task.id)).toBeUndefined();
+    });
   });
 
   describe('reject with the poll on but the signal not fired (unchanged behaviour)', function () {
