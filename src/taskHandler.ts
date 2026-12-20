@@ -170,8 +170,12 @@ export class TaskHandler {
         taskId,
         msg: `ack task with jobId=${jobId}, taskId=${taskId}`,
       });
-      this.taskCancellationWatcher.stop(taskId);
+      const cancelReason = this.taskCancellationWatcher.stop(taskId);
       await this.heartbeatClient.stop(taskId);
+      if (cancelReason === 'JobNotFound') {
+        this.logger.warn({ jobId, taskId, msg: `job ${jobId} no longer exists; not acking task ${taskId}` });
+        return;
+      }
       const payload: IUpdateTaskBody<T> = {
         status: OperationStatus.COMPLETED,
         percentage: maxValidPercentage,
