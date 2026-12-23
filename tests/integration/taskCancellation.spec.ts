@@ -236,6 +236,66 @@ describe('TaskHandler cancellation signal', function () {
     });
   });
 
+  describe('A final update that fails after the signal fired', function () {
+    /** Answers the task's updates with 503 while job-manager is down, and records the bodies it accepts afterwards. */
+    function flakyTaskUpdates(task: ITaskResponse<unknown>): { accepted: unknown[]; recover: () => void } {
+      const accepted: unknown[] = [];
+      let isDown = true;
+      nock(JOB_MANAGER_URL)
+        .put(`/jobs/${task.jobId}/tasks/${task.id}`)
+        .reply((_uri, body) => {
+          if (isDown) {
+            return [StatusCodes.SERVICE_UNAVAILABLE, { message: 'job-manager is down' }];
+          }
+          accepted.push(body);
+          return [StatusCodes.OK, {}];
+        })
+        .persist();
+      return {
+        accepted,
+        recover: (): void => {
+          isDown = false;
+        },
+      };
+    }
+
+    async function abortedTask(handler: TaskHandler): Promise<ITaskResponse<unknown>> {
+      const task = await startTask(handler);
+      jobStatusRequest(task).reply(StatusCodes.OK, createJob({ id: task.jobId, status: OperationStatus.ABORTED }));
+      await waitFor(() => handler.getSignal(task.id)?.aborted === true);
+      return task;
+    }
+
+    it("keeps the fired signal when ack's update fails, so the worker's reject still reports Aborted", async function () {
+      const handler = createHandler(pollOptions);
+      const task = await abortedTask(handler);
+      const updates = flakyTaskUpdates(task);
+
+      await expect(handler.ack(task.jobId, task.id)).rejects.toThrow();
+      expect(handler.getSignal(task.id)?.aborted).toBe(true);
+
+      updates.recover();
+      await handler.reject(task.jobId, task.id, true, 'ack failed');
+
+      expect(updates.accepted).toEqual([{ status: OperationStatus.ABORTED, reason: 'ack failed' }]);
+      expect(handler.getSignal(task.id)).toBeUndefined();
+    });
+
+    it('keeps the cancel reason when the cancelled report fails, so a second reject still reports Aborted', async function () {
+      const handler = createHandler(pollOptions);
+      const task = await abortedTask(handler);
+      const updates = flakyTaskUpdates(task);
+
+      await expect(handler.reject(task.jobId, task.id, true, 'stopped at a checkpoint')).rejects.toThrow();
+
+      updates.recover();
+      await handler.reject(task.jobId, task.id, true, 'stopped at a checkpoint');
+
+      expect(updates.accepted).toEqual([{ status: OperationStatus.ABORTED, reason: 'stopped at a checkpoint' }]);
+      expect(handler.getSignal(task.id)).toBeUndefined();
+    });
+  });
+
   describe('reject with the poll on but the signal not fired (unchanged behaviour)', function () {
     async function runningTask(handler: TaskHandler): Promise<ITaskResponse<unknown>> {
       const task = await startTask(handler);
@@ -260,6 +320,7 @@ describe('TaskHandler cancellation signal', function () {
 
       expect(taskRead.isDone()).toBe(true);
       expect(updates).toEqual([{ status: OperationStatus.PENDING, attempts: task.attempts + 1, reason: 'tile read failed' }]);
+      expect(handler.getSignal(task.id)).toBeUndefined();
     });
 
     it('an unrecoverable reject sends Failed', async function () {
@@ -270,6 +331,7 @@ describe('TaskHandler cancellation signal', function () {
       await handler.reject(task.jobId, task.id, false, 'bad parameters');
 
       expect(updates).toEqual([{ status: OperationStatus.FAILED }]);
+      expect(handler.getSignal(task.id)).toBeUndefined();
     });
   });
 

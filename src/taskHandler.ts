@@ -125,6 +125,7 @@ export class TaskHandler {
       await this.heartbeatClient.stop(taskId);
       if (cancelReason !== undefined) {
         await this.reportCancelled(jobId, taskId, cancelReason, reason);
+        this.taskCancellationWatcher.release(taskId);
         return;
       }
       let payload: IUpdateTaskBody<T> | undefined;
@@ -149,6 +150,7 @@ export class TaskHandler {
         msg: `reject task, update with payload, jobId=${jobId}, taskId=${taskId}`,
       });
       await this.jobManagerClient.updateTask(jobId, taskId, payload);
+      this.taskCancellationWatcher.release(taskId);
     } catch (err) {
       this.logger.error({
         err,
@@ -174,6 +176,7 @@ export class TaskHandler {
       await this.heartbeatClient.stop(taskId);
       if (cancelReason === 'JobNotFound') {
         this.logger.warn({ jobId, taskId, msg: `job ${jobId} no longer exists; not acking task ${taskId}` });
+        this.taskCancellationWatcher.release(taskId);
         return;
       }
       const payload: IUpdateTaskBody<T> = {
@@ -181,6 +184,7 @@ export class TaskHandler {
         percentage: maxValidPercentage,
       };
       await this.jobManagerClient.updateTask(jobId, taskId, payload);
+      this.taskCancellationWatcher.release(taskId);
     } catch (err) {
       this.logger.error({
         err,

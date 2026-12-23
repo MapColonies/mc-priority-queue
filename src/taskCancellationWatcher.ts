@@ -54,7 +54,10 @@ class TaskCancellationWatcher {
     }
   }
 
-  /** Stops the task's poll and forgets the task. Returns why its signal fired, or undefined if it never did. */
+  /**
+   * Stops the task's poll but keeps its signal until release(), so a retry after a failed final update still sees it.
+   * Returns why the signal fired, or undefined if it never did.
+   */
   public stop(taskId: string): TaskCancelReason | undefined {
     const state = this.states.get(taskId);
     if (!state) {
@@ -62,9 +65,13 @@ class TaskCancellationWatcher {
     }
     state.stopped = true;
     clearTimeout(state.timer);
-    this.states.delete(taskId);
     const { signal } = state.controller;
     return signal.aborted ? (signal.reason as TaskCancelledError).reason : undefined;
+  }
+
+  /** Forgets the task, once its final update went through or nothing needs sending. */
+  public release(taskId: string): void {
+    this.states.delete(taskId);
   }
 
   public getSignal(taskId: string): AbortSignal | undefined {
