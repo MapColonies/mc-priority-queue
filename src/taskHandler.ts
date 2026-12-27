@@ -40,7 +40,10 @@ export class TaskHandler {
     );
   }
 
-  /** The abort signal of a task taken by this handler, or undefined once the task has ended. */
+  /**
+   * The abort signal of a task taken by this handler, or undefined once its ack or reject has finished.
+   * If ack fails after the signal fired, the signal is kept until reject is called.
+   */
   public getSignal(taskId: string): AbortSignal | undefined {
     return this.taskCancellationWatcher.getSignal(taskId);
   }
@@ -97,7 +100,6 @@ export class TaskHandler {
       await this.heartbeatClient.stop(taskId);
       if (cancelReason !== undefined) {
         await this.reportCancelled(jobId, taskId, cancelReason, reason);
-        this.taskCancellationWatcher.release(taskId);
         return;
       }
       let payload: IUpdateTaskBody<T> | undefined;
@@ -122,7 +124,6 @@ export class TaskHandler {
         msg: `reject task, update with payload, jobId=${jobId}, taskId=${taskId}`,
       });
       await this.jobManagerClient.updateTask(jobId, taskId, payload);
-      this.taskCancellationWatcher.release(taskId);
     } catch (err) {
       this.logger.error({
         err,
@@ -134,6 +135,8 @@ export class TaskHandler {
         errorMessage: (err as { message: string }).message,
       });
       throw err;
+    } finally {
+      this.taskCancellationWatcher.release(taskId);
     }
   }
 
@@ -165,6 +168,10 @@ export class TaskHandler {
         msg: `ack task failed with jobId=${jobId}, taskId=${taskId}`,
         errorMessage: (err as { message: string }).message,
       });
+      // A fired signal is kept for the worker's reject, which reports the task Aborted or Expired and then releases it.
+      if (this.getSignal(taskId)?.aborted !== true) {
+        this.taskCancellationWatcher.release(taskId);
+      }
       throw err;
     }
   }

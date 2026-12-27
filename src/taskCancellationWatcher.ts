@@ -57,7 +57,7 @@ class TaskCancellationWatcher {
   }
 
   /**
-   * Stops the task's poll but keeps its signal until release(), so a retry after a failed final update still sees it.
+   * Stops the task's poll but keeps its signal until release(), so a reject after a failed ack still sees it.
    * Returns why the signal fired, or undefined if it never did.
    */
   public stop(taskId: string): TaskCancelReason | undefined {
@@ -73,7 +73,7 @@ class TaskCancellationWatcher {
     return cancelReason;
   }
 
-  /** Forgets the task, once its final update went through or nothing needs sending. */
+  /** Forgets the task, once nothing needs its signal any more. */
   public release(taskId: string): void {
     const state = this.states.get(taskId);
     if (!state) {

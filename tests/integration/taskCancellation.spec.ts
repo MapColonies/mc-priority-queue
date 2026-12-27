@@ -34,6 +34,28 @@ describe('TaskHandler cancellation signal', function () {
     return bodies;
   }
 
+  /** Answers the task's updates with 503 while job-manager is down, and records the bodies it accepts afterwards. */
+  function flakyTaskUpdates(task: ITaskResponse<unknown>): { accepted: unknown[]; recover: () => void } {
+    const accepted: unknown[] = [];
+    let isDown = true;
+    nock(JOB_MANAGER_URL)
+      .put(`/jobs/${task.jobId}/tasks/${task.id}`)
+      .reply((_uri, body) => {
+        if (isDown) {
+          return [StatusCodes.SERVICE_UNAVAILABLE, { message: 'job-manager is down' }];
+        }
+        accepted.push(body);
+        return [StatusCodes.OK, {}];
+      })
+      .persist();
+    return {
+      accepted,
+      recover: (): void => {
+        isDown = false;
+      },
+    };
+  }
+
   describe('Happy Path', function () {
     it('accepts a short interval when no timeout is given', function () {
       expect(() => createHandler({ enabled: true, intervalMs: 3000 })).not.toThrow();
@@ -237,28 +259,6 @@ describe('TaskHandler cancellation signal', function () {
   });
 
   describe('A final update that fails after the signal fired', function () {
-    /** Answers the task's updates with 503 while job-manager is down, and records the bodies it accepts afterwards. */
-    function flakyTaskUpdates(task: ITaskResponse<unknown>): { accepted: unknown[]; recover: () => void } {
-      const accepted: unknown[] = [];
-      let isDown = true;
-      nock(JOB_MANAGER_URL)
-        .put(`/jobs/${task.jobId}/tasks/${task.id}`)
-        .reply((_uri, body) => {
-          if (isDown) {
-            return [StatusCodes.SERVICE_UNAVAILABLE, { message: 'job-manager is down' }];
-          }
-          accepted.push(body);
-          return [StatusCodes.OK, {}];
-        })
-        .persist();
-      return {
-        accepted,
-        recover: (): void => {
-          isDown = false;
-        },
-      };
-    }
-
     async function abortedTask(handler: TaskHandler): Promise<ITaskResponse<unknown>> {
       const task = await startTask(handler);
       jobStatusRequest(task).reply(StatusCodes.OK, createJob({ id: task.jobId, status: OperationStatus.ABORTED }));
@@ -281,17 +281,61 @@ describe('TaskHandler cancellation signal', function () {
       expect(handler.getSignal(task.id)).toBeUndefined();
     });
 
-    it('keeps the cancel reason when the cancelled report fails, so a second reject still reports Aborted', async function () {
+    it('forgets the signal when the cancelled report fails: reject is the last call for a task', async function () {
       const handler = createHandler(pollOptions);
       const task = await abortedTask(handler);
-      const updates = flakyTaskUpdates(task);
+      flakyTaskUpdates(task);
 
       await expect(handler.reject(task.jobId, task.id, true, 'stopped at a checkpoint')).rejects.toThrow();
 
-      updates.recover();
-      await handler.reject(task.jobId, task.id, true, 'stopped at a checkpoint');
+      expect(handler.getSignal(task.id)).toBeUndefined();
+    });
+  });
 
-      expect(updates.accepted).toEqual([{ status: OperationStatus.ABORTED, reason: 'stopped at a checkpoint' }]);
+  describe.each([
+    ['off', { enabled: false }],
+    ['on', pollOptions],
+  ])('A final update that fails with the poll %s and the signal not fired', function (_case, options) {
+    async function runningTask(handler: TaskHandler): Promise<ITaskResponse<unknown>> {
+      const task = await startTask(handler);
+      jobStatusRequest(task)
+        .reply(StatusCodes.OK, createJob({ id: task.jobId, status: OperationStatus.IN_PROGRESS }))
+        .persist();
+      return task;
+    }
+
+    it("forgets the task when ack's update fails, and a following reject still asks for a retry", async function () {
+      const handler = createHandler(options);
+      const task = await runningTask(handler);
+      const updates = flakyTaskUpdates(task);
+      nock(JOB_MANAGER_URL).get(`/jobs/${task.jobId}/tasks/${task.id}`).reply(StatusCodes.OK, task);
+
+      await expect(handler.ack(task.jobId, task.id)).rejects.toThrow();
+      expect(handler.getSignal(task.id)).toBeUndefined();
+
+      updates.recover();
+      await handler.reject(task.jobId, task.id, true, 'ack failed');
+
+      expect(updates.accepted).toEqual([{ status: OperationStatus.PENDING, attempts: task.attempts + 1, reason: 'ack failed' }]);
+    });
+
+    it("forgets the task when reject's update fails", async function () {
+      const handler = createHandler(options);
+      const task = await runningTask(handler);
+      flakyTaskUpdates(task);
+
+      await expect(handler.reject(task.jobId, task.id, false, 'bad parameters')).rejects.toThrow();
+
+      expect(handler.getSignal(task.id)).toBeUndefined();
+    });
+
+    it('forgets the task when a recoverable reject cannot read the task', async function () {
+      const handler = createHandler(options);
+      const task = await runningTask(handler);
+      nock(JOB_MANAGER_URL).get(`/jobs/${task.jobId}/tasks/${task.id}`).reply(StatusCodes.SERVICE_UNAVAILABLE, {}).persist();
+
+      await expect(handler.reject(task.jobId, task.id, true, 'tile read failed')).rejects.toThrow();
+
       expect(handler.getSignal(task.id)).toBeUndefined();
     });
   });
