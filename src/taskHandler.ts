@@ -43,6 +43,7 @@ export class TaskHandler {
   /**
    * The abort signal of a task taken by this handler, or undefined once its ack or reject has finished.
    * If ack fails after the signal fired, the signal is kept until reject is called.
+   * Every task must end with ack or reject; if ack fails, call reject. Otherwise the task's poll or signal is never cleaned up.
    */
   public getSignal(taskId: string): AbortSignal | undefined {
     return this.taskCancellationWatcher.getSignal(taskId);
