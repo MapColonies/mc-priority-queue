@@ -50,6 +50,8 @@ class TaskCancellationWatcher {
     const state: TaskCancellationState = { jobId, controller: new AbortController(), stopped: false };
     this.states.set(taskId, state);
     if (this.options.enabled) {
+      const { intervalMs } = this.options;
+      this.logger.info({ jobId, taskId, intervalMs, msg: `starting job-status poll for jobId=${jobId}, taskId=${taskId}` });
       this.schedulePoll(taskId, state);
     }
   }
@@ -66,12 +68,19 @@ class TaskCancellationWatcher {
     state.stopped = true;
     clearTimeout(state.timer);
     const { signal } = state.controller;
-    return signal.aborted ? (signal.reason as TaskCancelledError).reason : undefined;
+    const cancelReason = signal.aborted ? (signal.reason as TaskCancelledError).reason : undefined;
+    this.logger.debug({ jobId: state.jobId, taskId, cancelReason, msg: `stopped watching taskId=${taskId} for cancellation` });
+    return cancelReason;
   }
 
   /** Forgets the task, once its final update went through or nothing needs sending. */
   public release(taskId: string): void {
+    const state = this.states.get(taskId);
+    if (!state) {
+      return;
+    }
     this.states.delete(taskId);
+    this.logger.debug({ jobId: state.jobId, taskId, msg: `released the cancellation state of taskId=${taskId}` });
   }
 
   public getSignal(taskId: string): AbortSignal | undefined {
