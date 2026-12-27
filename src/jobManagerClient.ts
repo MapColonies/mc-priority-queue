@@ -101,7 +101,7 @@ export class JobManagerClient extends HttpClient {
     }
   }
 
-  /** @internal */
+  /** Reads only the job's status, without its tasks and without retries. */
   public async getJobStatus(jobId: string): Promise<OperationStatus> {
     const job = await this.get<Pick<IJobResponse<unknown, unknown>, 'status'>>(this.getJobUrl(jobId), { shouldReturnTasks: false }, { retries: 0 });
     return job.status;
