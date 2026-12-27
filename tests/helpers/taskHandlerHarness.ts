@@ -42,14 +42,19 @@ function setupNock(): void {
 }
 
 function createHandler(jobStatusPoll?: IJobStatusPollOptions): TaskHandler {
-  return new TaskHandler(silentLogger, {
-    jobManagerBaseUrl: JOB_MANAGER_URL,
-    heartbeatUrl: HEARTBEAT_URL,
-    dequeueIntervalMs: DEQUEUE_INTERVAL_MS,
-    heartbeatIntervalMs: HEARTBEAT_INTERVAL_MS,
-    httpRetryConfig: retryConfig,
-    jobStatusPoll,
-  });
+  return new TaskHandler(
+    silentLogger,
+    JOB_MANAGER_URL,
+    HEARTBEAT_URL,
+    DEQUEUE_INTERVAL_MS,
+    HEARTBEAT_INTERVAL_MS,
+    retryConfig,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    jobStatusPoll
+  );
 }
 
 /** Dequeues a new task through the handler, so its heartbeat and cancellation watch start. */
