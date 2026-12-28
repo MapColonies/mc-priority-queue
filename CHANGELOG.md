@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [10.0.0](https://github.com/MapColonies/mc-priority-queue/compare/v9.1.2...v10.0.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* the TaskHandler constructor is now (logger, options: ITaskHandlerOptions) instead of positional parameters.
+
+### Features
+
+* per-task cancellation signal and TaskHandler options object (MAPCO-13045) ([#58](https://github.com/MapColonies/mc-priority-queue/issues/58)) ([08adf7f](https://github.com/MapColonies/mc-priority-queue/commit/08adf7f8c6c15c4b974d5ddd6f735394ee6046bf))
+
 ## [9.1.2](https://github.com/MapColonies/mc-priority-queue/compare/v9.1.1...v9.1.2) (2026-05-19)
 
 
