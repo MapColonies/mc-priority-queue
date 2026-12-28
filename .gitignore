@@ -106,7 +106,7 @@ dist
 # TernJS port file
 .tern-port
 
-# reports of jest tests
+# test reports
 reports
 
 # typedoc

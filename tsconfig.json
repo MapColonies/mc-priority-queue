@@ -3,7 +3,7 @@
     "target": "es2022",
     "allowSyntheticDefaultImports": true,
     "strict": true,
-    "module": "commonjs",
+    "module": "nodenext",
     "resolveJsonModule": true,
     "outDir": "dist",
     "sourceMap": true,
@@ -12,6 +12,6 @@
     "noEmit": true,
     "typeRoots": ["node_modules/@types"]
   },
-  "include": ["src", "tests"],
+  "include": ["src", "tests", "vitest.config.mts"],
   "exclude": ["dist", "node_modules"],
 }
