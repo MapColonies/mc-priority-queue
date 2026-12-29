@@ -374,7 +374,7 @@ describe('TaskHandler cancellation signal', function () {
 
       await handler.reject(task.jobId, task.id, false, 'bad parameters');
 
-      expect(updates).toEqual([{ status: OperationStatus.FAILED }]);
+      expect(updates).toEqual([{ status: OperationStatus.FAILED, reason: 'bad parameters' }]);
       expect(handler.getSignal(task.id)).toBeUndefined();
     });
   });
@@ -421,7 +421,7 @@ describe('TaskHandler cancellation signal', function () {
 
       await handler.reject(task.jobId, task.id, false, 'bad parameters');
 
-      expect(updates).toEqual([{ status: OperationStatus.FAILED }]);
+      expect(updates).toEqual([{ status: OperationStatus.FAILED, reason: 'bad parameters' }]);
     });
   });
 
