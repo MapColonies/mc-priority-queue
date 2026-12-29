@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file. See [standard-version](https://github.com/conventional-changelog/standard-version) for commit guidelines.
 
+## [10.0.1](https://github.com/MapColonies/mc-priority-queue/compare/v10.0.0...v10.0.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* add reason to rejected tasks that are not recoverable ([#49](https://github.com/MapColonies/mc-priority-queue/issues/49)) ([65f7b80](https://github.com/MapColonies/mc-priority-queue/commit/65f7b80b9f8f301f816509b087cc5ce162028b17))
+
 ## [10.0.0](https://github.com/MapColonies/mc-priority-queue/compare/v9.1.2...v10.0.0) (2026-12-28)
 
 
